@@ -6,6 +6,71 @@ import {
 
 // ── Utility ──────────────────────────────────────────────────────────────────
 const cn = (...classes) => classes.filter(Boolean).join(" ");
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+
+function buildApiBaseCandidates() {
+  if (API_BASE_URL) {
+    return [API_BASE_URL];
+  }
+
+  if (typeof window === "undefined") {
+    return ["/api", "http://localhost:5000"];
+  }
+
+  const candidates = ["/api"];
+  const { protocol, hostname } = window.location;
+  const isLocalHost = ["localhost", "127.0.0.1", "::1"].includes(hostname);
+
+  if (!isLocalHost && hostname) {
+    candidates.push(`${protocol}//${hostname}:5000`);
+    if (protocol === "https:") {
+      candidates.push(`http://${hostname}:5000`);
+    }
+  }
+
+  candidates.push("http://localhost:5000");
+
+  if (hostname === "127.0.0.1") {
+    candidates.push("http://127.0.0.1:5000");
+  }
+
+  return [...new Set(candidates.map((candidate) => candidate.replace(/\/$/, "")))];
+}
+
+function toApiUrl(base, path) {
+  return base.startsWith("http") ? `${base}${path}` : `${base}${path}`;
+}
+
+async function fetchApi(path, options) {
+  const candidates = buildApiBaseCandidates();
+  let fallbackStatuses = [];
+  let lastError = null;
+
+  for (const base of candidates) {
+    const url = toApiUrl(base, path);
+
+    try {
+      const response = await fetch(url, options);
+
+      if (response.ok) {
+        return response;
+      }
+
+      if (response.status !== 404 && response.status !== 502 && response.status !== 504) {
+        return response;
+      }
+
+      fallbackStatuses.push(`${url} -> ${response.status}`);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  const triedUrls = candidates.map((base) => toApiUrl(base, path));
+  const reason = lastError?.message ? ` ${lastError.message}` : "";
+  const statusHint = fallbackStatuses.length ? ` Responses: ${fallbackStatuses.join(" | ")}` : "";
+  throw new Error(`Could not reach the backend.${reason} Tried: ${triedUrls.join(", ")}.${statusHint}`);
+}
 
 // ── Theme ─────────────────────────────────────────────────────────────────────
 const useTheme = () => {
@@ -13,26 +78,58 @@ const useTheme = () => {
   return { dark, toggle: () => setDark(d => !d) };
 };
 
+function AppBackdrop({ dark }) {
+  return (
+    <div className="pointer-events-none fixed inset-0 overflow-hidden">
+      <div className={cn(
+        "absolute inset-0 transition-all duration-700",
+        dark
+          ? "bg-[radial-gradient(circle_at_top,_rgba(43,182,115,0.18),_transparent_28%),radial-gradient(circle_at_82%_18%,_rgba(70,116,255,0.18),_transparent_24%),radial-gradient(circle_at_78%_82%,_rgba(244,114,182,0.14),_transparent_26%),linear-gradient(180deg,_#07110f_0%,_#091614_35%,_#07110f_100%)]"
+          : "bg-[radial-gradient(circle_at_top,_rgba(16,185,129,0.12),_transparent_28%),radial-gradient(circle_at_82%_18%,_rgba(59,130,246,0.12),_transparent_24%),radial-gradient(circle_at_78%_82%,_rgba(236,72,153,0.10),_transparent_26%),linear-gradient(180deg,_#f8fffc_0%,_#edf7f2_35%,_#f9fafb_100%)]"
+      )} />
+      <div className={cn(
+        "absolute inset-0 opacity-80",
+        dark
+          ? "bg-[linear-gradient(rgba(255,255,255,0.025)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.025)_1px,transparent_1px)]"
+          : "bg-[linear-gradient(rgba(15,23,42,0.04)_1px,transparent_1px),linear-gradient(90deg,rgba(15,23,42,0.04)_1px,transparent_1px)]"
+      )} style={{ backgroundSize: "64px 64px" }} />
+      <div className={cn(
+        "absolute -top-24 left-[8%] h-[28rem] w-[28rem] rounded-full blur-3xl",
+        dark ? "bg-emerald-400/14" : "bg-emerald-300/25"
+      )} />
+      <div className={cn(
+        "absolute top-[20%] right-[6%] h-[24rem] w-[24rem] rounded-full blur-3xl",
+        dark ? "bg-blue-400/14" : "bg-blue-300/22"
+      )} />
+      <div className={cn(
+        "absolute bottom-[-8rem] left-1/2 h-[26rem] w-[34rem] -translate-x-1/2 rounded-full blur-3xl",
+        dark ? "bg-fuchsia-500/10" : "bg-fuchsia-300/18"
+      )} />
+      <div className="absolute inset-0 opacity-[0.045] mix-blend-soft-light bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjAwIiBoZWlnaHQ9IjIwMCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48ZGVmcz48ZmlsdGVyIGlkPSJub2lzZSI+PGZlVHVyYnVsZW5jZSB0eXBlPSJmcmFjdGFsTm9pc2UiIGJhc2VGcmVxdWVuY3k9IjAuOSIgbnVtT2N0YXZlcz0iNCIgc3RpdGNoVGlsZXM9InN0aXRjaCIvPjwvZmlsdGVyPjwvZGVmcz48cmVjdCB3aWR0aD0iMTAwJSIgaGVpZ2h0PSIxMDAlIiBmaWx0ZXI9InVybCgjbm9pc2UpIi8+PC9zdmc+')]" />
+    </div>
+  );
+}
+
 
 
 // ── NAVBAR ────────────────────────────────────────────────────────────────────
 function Navbar({ dark, toggleDark, page, setPage }) {
   return (
     <nav className={cn(
-      "fixed top-0 left-0 right-0 z-50 h-16 flex items-center justify-between px-6 md:px-10",
+      "fixed top-0 left-0 right-0 z-50 h-20 flex items-center justify-between px-6 md:px-10 lg:px-14",
       "border-b backdrop-blur-xl",
-      dark ? "border-white/5 bg-[#0B0F0C]/80" : "border-black/5 bg-white/80"
+      dark ? "border-white/10 bg-[#081310]/72 shadow-[0_20px_60px_rgba(0,0,0,0.28)]" : "border-black/5 bg-white/75 shadow-[0_20px_60px_rgba(148,163,184,0.18)]"
     )}>
       <button
         onClick={() => setPage("landing")}
         className="flex items-center gap-2 group"
       >
-        <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#22C55E] to-[#16A34A] flex items-center justify-center shadow-lg shadow-green-500/30">
+        <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#34D399] via-[#22C55E] to-[#15803D] flex items-center justify-center shadow-[0_12px_30px_rgba(34,197,94,0.35)]">
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
             <path d="M7 1L13 7L7 13M1 7H13" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
           </svg>
         </div>
-        <span className={cn("font-bold text-lg tracking-tight", dark ? "text-white" : "text-gray-900")}>
+        <span className={cn("font-bold text-xl tracking-tight", dark ? "text-white" : "text-gray-900")}>
           Clarity<span className="text-[#22C55E]">AI</span>
         </span>
       </button>
@@ -41,8 +138,8 @@ function Navbar({ dark, toggleDark, page, setPage }) {
         <button
           onClick={toggleDark}
           className={cn(
-            "w-9 h-9 rounded-xl flex items-center justify-center transition-all",
-            dark ? "bg-white/5 hover:bg-white/10 text-gray-300" : "bg-black/5 hover:bg-black/10 text-gray-600"
+            "w-10 h-10 rounded-2xl flex items-center justify-center transition-all",
+            dark ? "bg-white/8 hover:bg-white/14 text-gray-200 border border-white/10" : "bg-black/5 hover:bg-black/10 text-gray-600 border border-black/5"
           )}
         >
           {dark ? (
@@ -54,7 +151,7 @@ function Navbar({ dark, toggleDark, page, setPage }) {
         {page !== "landing" && (
           <button
             onClick={() => setPage("input")}
-            className="px-4 py-2 rounded-xl text-sm font-medium bg-[#22C55E] text-white hover:bg-[#16A34A] transition-all shadow-lg shadow-green-500/25"
+            className="px-5 py-2.5 rounded-2xl text-base font-semibold bg-gradient-to-r from-[#22C55E] to-[#16A34A] text-white hover:from-[#16A34A] hover:to-[#15803D] transition-all shadow-[0_14px_34px_rgba(34,197,94,0.28)]"
           >
             New Decision
           </button>
@@ -68,16 +165,16 @@ function Navbar({ dark, toggleDark, page, setPage }) {
 function StatCard({ dark, icon, value, label, color }) {
   return (
     <div className={cn(
-      "rounded-2xl p-6 border transition-all hover:scale-[1.02] cursor-default",
+      "rounded-[28px] p-7 border transition-all hover:scale-[1.02] cursor-default backdrop-blur-md",
       dark
-        ? "bg-white/[0.03] border-white/5 hover:bg-white/[0.06] hover:border-white/10"
-        : "bg-white border-gray-100 hover:shadow-lg hover:shadow-gray-100",
+        ? "bg-white/[0.05] border-white/10 hover:bg-white/[0.08] hover:border-emerald-300/25 shadow-[0_24px_60px_rgba(3,10,8,0.34)]"
+        : "bg-white/88 border-white/80 hover:shadow-[0_24px_60px_rgba(148,163,184,0.24)]",
     )}>
-      <div className={cn("w-10 h-10 rounded-xl flex items-center justify-center mb-4 text-white")} style={{ background: color }}>
+      <div className={cn("w-12 h-12 rounded-2xl flex items-center justify-center mb-5 text-white shadow-lg")} style={{ background: color }}>
         {icon}
       </div>
-      <div className={cn("text-3xl font-bold mb-1", dark ? "text-white" : "text-gray-900")}>{value}</div>
-      <div className={cn("text-sm", dark ? "text-gray-400" : "text-gray-500")}>{label}</div>
+      <div className={cn("text-4xl font-black mb-2", dark ? "text-white" : "text-gray-900")}>{value}</div>
+      <div className={cn("text-base leading-relaxed", dark ? "text-gray-300" : "text-gray-600")}>{label}</div>
     </div>
   );
 }
@@ -121,16 +218,16 @@ function LandingPage({ dark, setPage }) {
 
   return (
    <div className={cn(
-  "min-h-screen pt-16 relative overflow-hidden transition-all duration-1000",
-  dark ? "bg-[#0B0F0C]" : "bg-[#F9FAFB]"
+  "min-h-screen pt-20 relative overflow-hidden transition-all duration-1000",
+  dark ? "bg-[#07110f]/78" : "bg-[#f8fcfa]/82"
 )}>
 
   {/* 🌟 Animated Gradient Background */}
-  <div className="absolute inset-0 opacity-30">
-    <div className="absolute top-0 left-0 w-full h-full bg-gradient-to-br from-green-500/20 via-blue-500/10 to-purple-500/20 animate-pulse" />
-    <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-gradient-to-r from-green-400/30 to-blue-400/30 rounded-full blur-3xl animate-bounce" style={{ animationDuration: '8s' }} />
-    <div className="absolute bottom-1/4 right-1/4 w-80 h-80 bg-gradient-to-r from-purple-400/30 to-pink-400/30 rounded-full blur-3xl animate-bounce" style={{ animationDuration: '10s', animationDelay: '2s' }} />
-    <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-gradient-conic from-green-500/10 via-transparent to-blue-500/10 rounded-full blur-2xl animate-spin" style={{ animationDuration: '20s' }} />
+  <div className="absolute inset-0 opacity-55">
+    <div className="absolute top-0 left-0 w-full h-full bg-gradient-to-br from-emerald-500/22 via-sky-500/10 to-fuchsia-500/18 animate-pulse" />
+    <div className="absolute top-[16%] left-[18%] w-[28rem] h-[28rem] bg-gradient-to-r from-emerald-300/30 to-cyan-300/22 rounded-full blur-3xl animate-bounce" style={{ animationDuration: '8s' }} />
+    <div className="absolute bottom-[12%] right-[12%] w-[24rem] h-[24rem] bg-gradient-to-r from-violet-400/26 to-pink-300/22 rounded-full blur-3xl animate-bounce" style={{ animationDuration: '10s', animationDelay: '2s' }} />
+    <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[760px] h-[760px] bg-gradient-conic from-emerald-500/14 via-transparent to-blue-500/12 rounded-full blur-2xl animate-spin" style={{ animationDuration: '26s' }} />
   </div>
 
   {/* 🌟 Floating Particles */}
@@ -161,11 +258,11 @@ function LandingPage({ dark, setPage }) {
   <div className="absolute inset-0 opacity-[0.02] bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjAwIiBoZWlnaHQ9IjIwMCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48ZGVmcz48ZmlsdGVyIGlkPSJub2lzZSI+PGZlVHVyYnVsZW5jZSB0eXBlPSJmcmFjdGFsTm9pc2UiIGJhc2VGcmVxdWVuY3k9IjAuOSIgbnVtT2N0YXZlcz0iNCIgc3RpdGNoVGlsZXM9InN0aXRjaCIvPjwvZmlsdGVyPjwvZGVmcz48cmVjdCB3aWR0aD0iMTAwJSIgaGVpZ2h0PSIxMDAlIiBmaWx0ZXI9InVybCgjbm9pc2UpIiBvcGFjaXR5PSIwLjQiLz48L3N2Zz4=')]" />
 
   {/* CONTENT */}
-  <div className="max-w-5xl mx-auto px-6 pt-24 pb-20 text-center relative z-10">
+  <div className="max-w-6xl mx-auto px-6 pt-28 pb-24 text-center relative z-10">
       {/* Title with Staggered Animation */}
       <div className="relative mb-6">
         <h1 className={cn(
-          "text-5xl md:text-6xl lg:text-7xl xl:text-8xl font-black tracking-tight leading-[0.9] transition-all duration-1000 ease-out",
+          "text-6xl md:text-7xl lg:text-[6.5rem] xl:text-[7.5rem] font-black tracking-tight leading-[0.9] transition-all duration-1000 ease-out",
           titleVisible ? "opacity-100 translate-y-0 scale-100" : "opacity-0 translate-y-8 scale-95",
           dark ? "text-white" : "text-gray-900"
         )}>
@@ -194,7 +291,7 @@ function LandingPage({ dark, setPage }) {
       </div>
 
         <p className={cn(
-          "text-lg md:text-xl max-w-2xl mx-auto mb-12 leading-relaxed transition-all duration-700 ease-out delay-300 font-medium",
+          "text-xl md:text-2xl max-w-3xl mx-auto mb-14 leading-relaxed transition-all duration-700 ease-out delay-300 font-medium",
           subtitleVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-6",
           dark ? "text-gray-400" : "text-gray-500"
         )}>
@@ -208,7 +305,7 @@ function LandingPage({ dark, setPage }) {
         )}>
           <button
             onClick={() => setPage("input")}
-            className="group relative px-8 py-4 rounded-2xl font-bold text-white text-lg overflow-hidden transition-all duration-300 hover:scale-105 hover:-translate-y-1 active:scale-95 shadow-2xl hover:shadow-green-500/50 hover:shadow-2xl"
+            className="group relative px-10 py-5 rounded-[26px] font-bold text-white text-xl overflow-hidden transition-all duration-300 hover:scale-105 hover:-translate-y-1 active:scale-95 shadow-2xl hover:shadow-green-500/50 hover:shadow-2xl"
             style={{
               background: "linear-gradient(135deg, #22C55E 0%, #16A34A 50%, #15803D 100%)",
               boxShadow: "0 8px 32px rgba(34, 197, 94, 0.3)"
@@ -230,7 +327,7 @@ function LandingPage({ dark, setPage }) {
 
         {/* Stats with Staggered Animation */}
         <div className={cn(
-          "grid grid-cols-1 md:grid-cols-3 gap-4 transition-all duration-700 ease-out",
+          "grid grid-cols-1 md:grid-cols-3 gap-5 transition-all duration-700 ease-out",
           statsVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-8"
         )}>
           {stats.map((s, i) => (
@@ -286,14 +383,14 @@ function InputPage({ dark, setPage, setDecision }) {
   };
 
   return (
-    <div className={cn("min-h-screen pt-16 relative overflow-hidden", dark ? "bg-[#0B0F0C]" : "bg-[#F9FAFB]")}>
+    <div className={cn("min-h-screen pt-20 relative overflow-hidden", dark ? "bg-[#07110f]/76" : "bg-[#f8fcfa]/82")}>
 
       {/* 🌟 Animated Background */}
-      <div className="absolute inset-0 opacity-20">
-        <div className="absolute top-0 right-0 w-full h-full bg-gradient-to-bl from-blue-500/20 via-green-500/10 to-purple-500/20 animate-pulse" />
-        <div className="absolute top-1/3 right-1/4 w-80 h-80 bg-gradient-to-r from-blue-400/30 to-green-400/30 rounded-full blur-3xl animate-bounce" style={{ animationDuration: '7s' }} />
-        <div className="absolute bottom-1/3 left-1/4 w-96 h-96 bg-gradient-to-r from-purple-400/30 to-blue-400/30 rounded-full blur-3xl animate-bounce" style={{ animationDuration: '9s', animationDelay: '1s' }} />
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] bg-gradient-conic from-blue-500/10 via-transparent to-green-500/10 rounded-full blur-2xl animate-spin" style={{ animationDuration: '25s' }} />
+      <div className="absolute inset-0 opacity-45">
+        <div className="absolute top-0 right-0 w-full h-full bg-gradient-to-bl from-cyan-500/20 via-emerald-500/12 to-violet-500/18 animate-pulse" />
+        <div className="absolute top-[18%] right-[14%] w-96 h-96 bg-gradient-to-r from-sky-400/28 to-emerald-300/22 rounded-full blur-3xl animate-bounce" style={{ animationDuration: '7s' }} />
+        <div className="absolute bottom-[14%] left-[12%] w-[30rem] h-[30rem] bg-gradient-to-r from-fuchsia-300/20 to-blue-300/22 rounded-full blur-3xl animate-bounce" style={{ animationDuration: '9s', animationDelay: '1s' }} />
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[620px] h-[620px] bg-gradient-conic from-blue-500/12 via-transparent to-green-500/12 rounded-full blur-2xl animate-spin" style={{ animationDuration: '25s' }} />
       </div>
 
       {/* 🌟 Floating Particles */}
@@ -321,19 +418,19 @@ function InputPage({ dark, setPage, setDecision }) {
         bg-[size:40px_40px] animate-pulse" />
 
       <div className="min-h-screen flex items-center justify-center px-6 relative z-10">
-        <div className="w-full max-w-2xl relative">
+        <div className="w-full max-w-3xl relative">
 
           {/* Title */}
           <div className="text-center mb-10">
             <h2 className={cn(
-              "text-4xl md:text-5xl font-black tracking-tight mb-3 transition-all duration-700 ease-out",
+              "text-5xl md:text-6xl font-black tracking-tight mb-4 transition-all duration-700 ease-out",
               titleVisible ? "opacity-100 translate-y-0 scale-100" : "opacity-0 translate-y-6 scale-95",
               dark ? "text-white" : "text-gray-900"
             )}>
               What's on your mind?
             </h2>
             <p className={cn(
-              "text-base md:text-lg transition-all duration-700 ease-out delay-200",
+              "text-lg md:text-2xl transition-all duration-700 ease-out delay-200 leading-relaxed",
               subtitleVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4",
               dark ? "text-gray-400" : "text-gray-500"
             )}>
@@ -343,11 +440,11 @@ function InputPage({ dark, setPage, setDecision }) {
 
           {/* Input with Enhanced Animation */}
           <div className={cn(
-            "rounded-3xl border-2 transition-all duration-500 mb-6 overflow-hidden backdrop-blur-sm",
+            "rounded-[30px] border transition-all duration-500 mb-8 overflow-hidden backdrop-blur-md shadow-[0_30px_80px_rgba(6,14,11,0.25)]",
             inputVisible ? "opacity-100 translate-y-0 scale-100" : "opacity-0 translate-y-8 scale-95",
             focused
-              ? dark ? "border-green-500/50 shadow-[0_0_40px_rgba(34,197,94,0.2)] bg-white/[0.05]" : "border-green-500/60 shadow-2xl shadow-green-100/50 bg-white"
-              : dark ? "border-white/5 bg-white/[0.02] hover:border-white/10" : "border-gray-200 bg-white hover:border-gray-300 hover:shadow-lg",
+              ? dark ? "border-emerald-400/45 shadow-[0_0_60px_rgba(52,211,153,0.16)] bg-white/[0.06]" : "border-emerald-400/60 shadow-2xl shadow-emerald-100/60 bg-white/95"
+              : dark ? "border-white/10 bg-white/[0.05] hover:border-emerald-300/20" : "border-white/70 bg-white/90 hover:border-slate-300 hover:shadow-lg",
           )}>
             <textarea
               value={value}
@@ -357,17 +454,17 @@ function InputPage({ dark, setPage, setDecision }) {
               placeholder="What decision are you struggling with?"
               rows={5}
               className={cn(
-                "w-full px-6 pt-5 pb-4 bg-transparent resize-none outline-none text-base leading-relaxed transition-all duration-300",
+                "w-full px-7 pt-6 pb-5 bg-transparent resize-none outline-none text-lg md:text-xl leading-relaxed transition-all duration-300",
                 dark ? "text-white placeholder-gray-600" : "text-gray-900 placeholder-gray-400"
               )}
             />
             <div className={cn(
-              "flex items-center justify-between px-6 py-3 border-t transition-all duration-300",
-              dark ? "border-white/5" : "border-gray-100"
+              "flex items-center justify-between px-7 py-4 border-t transition-all duration-300",
+              dark ? "border-white/10" : "border-slate-100"
             )}>
               <span className={cn(
-                "text-xs transition-colors duration-300",
-                dark ? "text-gray-600" : "text-gray-400"
+                "text-sm transition-colors duration-300",
+                dark ? "text-gray-400" : "text-gray-500"
               )}>
                 {value.length} characters
               </span>
@@ -375,7 +472,7 @@ function InputPage({ dark, setPage, setDecision }) {
                 onClick={handleSubmit}
                 disabled={value.trim().length < 4}
                 className={cn(
-                  "flex items-center gap-2 px-6 py-3 rounded-xl font-bold text-sm transition-all duration-300",
+                  "flex items-center gap-2 px-7 py-3.5 rounded-2xl font-bold text-base transition-all duration-300",
                   value.trim().length >= 4
                     ? "bg-gradient-to-r from-green-500 to-green-600 text-white hover:from-green-600 hover:to-green-700 hover:scale-105 hover:-translate-y-0.5 shadow-xl shadow-green-500/30 hover:shadow-green-500/50 hover:shadow-2xl"
                     : dark ? "bg-white/5 text-gray-600 cursor-not-allowed" : "bg-gray-100 text-gray-400 cursor-not-allowed"
@@ -394,14 +491,14 @@ function InputPage({ dark, setPage, setDecision }) {
             "transition-all duration-700 ease-out",
             chipsVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-6"
           )}>
-            <p className={cn("text-xs font-medium mb-3", dark ? "text-gray-500" : "text-gray-400")}>TRY AN EXAMPLE</p>
-            <div className="flex flex-wrap gap-2">
+            <p className={cn("text-sm font-semibold tracking-[0.18em] uppercase mb-4", dark ? "text-gray-400" : "text-gray-500")}>Try an example</p>
+            <div className="flex flex-wrap gap-3">
               {CHIPS.map((chip, i) => (
                 <button
                   key={chip}
                   onClick={() => setValue(`I'm considering a ${chip.toLowerCase()}. Should I proceed?`)}
                   className={cn(
-                    "px-4 py-3 rounded-xl text-sm font-medium border transition-all duration-300 hover:scale-105 hover:-translate-y-1 backdrop-blur-sm",
+                    "px-5 py-3.5 rounded-2xl text-base font-medium border transition-all duration-300 hover:scale-105 hover:-translate-y-1 backdrop-blur-sm",
                     dark
                       ? "bg-white/[0.03] border-white/5 text-gray-300 hover:bg-white/[0.08] hover:border-green-500/30 hover:text-green-400 hover:shadow-lg hover:shadow-green-500/10"
                       : "bg-white/90 border-gray-200 text-gray-600 hover:border-green-300 hover:text-green-600 hover:bg-green-50 hover:shadow-lg hover:shadow-green-100/50"
@@ -935,6 +1032,36 @@ function normalizeScenario(scenario, fallback, defaultTitle) {
   return fallback;
 }
 
+function normalizeChoiceKey(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function extractRecommendedChoice(aiResult, fallback) {
+  const directChoice = typeof aiResult?.recommendedChoice === "string" ? aiResult.recommendedChoice.trim() : "";
+
+  if (directChoice) {
+    return directChoice;
+  }
+
+  const recommendation = typeof aiResult?.recommendation === "string" ? aiResult.recommendation.trim() : "";
+  if (!recommendation) {
+    return "";
+  }
+
+  const chooseMatch = recommendation.match(/choose\s+(.+)$/i);
+  if (chooseMatch?.[1]) {
+    return chooseMatch[1].trim();
+  }
+
+  const fallbackOptions = [fallback.recommendedChoice];
+  const normalizedRecommendation = normalizeChoiceKey(recommendation);
+
+  return fallbackOptions.find((option) => normalizedRecommendation.includes(normalizeChoiceKey(option))) || "";
+}
+
 function normalizeAnalysisResult(aiResult, decision, answers) {
   const fallback = generateResult(decision, answers);
 
@@ -960,16 +1087,27 @@ function normalizeAnalysisResult(aiResult, decision, answers) {
   const hasComparisonRecommendation =
     typeof aiResult.recommendation === "string" &&
     /(?:\s+vs\s+|->\s*Choose\s+)/i.test(aiResult.recommendation);
+  const aiChoice = extractRecommendedChoice(aiResult, fallback);
+  const hasChoiceConflict =
+    aiChoice &&
+    normalizeChoiceKey(aiChoice) !== normalizeChoiceKey(fallback.recommendedChoice);
+
+  if (hasChoiceConflict) {
+    return {
+      ...fallback,
+      confidence: Number.isFinite(confidenceValue) ? confidenceValue : fallback.confidence,
+    };
+  }
 
   return {
     recommendation: hasComparisonRecommendation ? aiResult.recommendation : fallback.recommendation,
-    recommendedChoice: aiResult.recommendedChoice || fallback.recommendedChoice,
+    recommendedChoice: aiChoice || fallback.recommendedChoice,
     confidence: Number.isFinite(confidenceValue) ? confidenceValue : fallback.confidence,
     reasoning: aiResult.reasoning || aiResult.reason || aiResult.executiveSummary || fallback.reasoning,
     pros: Array.isArray(aiResult.pros) && aiResult.pros.length ? aiResult.pros : fallback.pros,
     cons: Array.isArray(aiResult.cons) && aiResult.cons.length ? aiResult.cons : fallback.cons,
-    barData: Array.isArray(aiResult.barData) && aiResult.barData.length ? aiResult.barData : fallback.barData,
-    pieData: Array.isArray(aiResult.pieData) && aiResult.pieData.length ? aiResult.pieData : fallback.pieData,
+    barData: fallback.barData,
+    pieData: fallback.pieData,
     actionPlan: normalizedActionPlan.length ? normalizedActionPlan : fallback.actionPlan,
     bestCaseScenario: normalizeScenario(
       aiResult.bestCaseScenario || aiResult.bestCase,
@@ -981,6 +1119,45 @@ function normalizeAnalysisResult(aiResult, decision, answers) {
       fallback.worstCaseScenario,
       fallback.worstCaseScenario.title
     ),
+  };
+}
+
+function createEmptyDraft(question) {
+  return question?.responseType === "scale" ? null : "";
+}
+
+function formatAnswerDisplay(value) {
+  if (Array.isArray(value)) {
+    return value.join(", ");
+  }
+
+  return value == null ? "" : String(value).trim();
+}
+
+function isQuestionAnswered(question, draftValue) {
+  if (!question) {
+    return false;
+  }
+
+  if (question.responseType === "scale") {
+    return Number.isFinite(Number(draftValue));
+  }
+
+  return formatAnswerDisplay(draftValue).length > 0;
+}
+
+function buildAnswerRecord(question, draftValue) {
+  const normalizedValue = question.responseType === "scale"
+    ? Number(draftValue)
+    : formatAnswerDisplay(draftValue);
+
+  return {
+    key: question.id || `question_${question.questionNumber}`,
+    questionId: question.id || `question_${question.questionNumber}`,
+    question: question.question,
+    value: normalizedValue,
+    displayValue: formatAnswerDisplay(normalizedValue),
+    responseType: question.responseType,
   };
 }
 
@@ -1199,6 +1376,379 @@ function QuestionFlow({ dark, decision, setPage, setAnswers }) {
 }
 
 // ── LOADING PAGE ──────────────────────────────────────────────────────────────
+function DynamicQuestionFlow({ dark, decision, setPage, setAnswers }) {
+  const [questions, setQuestions] = useState([]);
+  const [step, setStep] = useState(0);
+  const [values, setValues] = useState({});
+  const [mounted, setMounted] = useState(false);
+  const [loadingQuestion, setLoadingQuestion] = useState(true);
+  const [error, setError] = useState("");
+  const [maxQuestions, setMaxQuestions] = useState(7);
+
+  const loadInterview = async () => {
+    setLoadingQuestion(true);
+    setError("");
+
+    try {
+      const response = await fetchApi("/questions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ query: decision }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || `Question request failed with ${response.status}`);
+      }
+
+      if (!Array.isArray(data.questions) || !data.questions.length) {
+        throw new Error("Gemini did not return a usable interview.");
+      }
+
+      setQuestions(data.questions);
+      setMaxQuestions(data.maxQuestions || data.questions.length || 7);
+      setStep(0);
+      setValues({});
+    } catch (fetchError) {
+      setError(fetchError.message || "Unable to load the interview.");
+    } finally {
+      setLoadingQuestion(false);
+    }
+  };
+
+  useEffect(() => {
+    setTimeout(() => setMounted(true), 50);
+    setAnswers([]);
+    loadInterview();
+  }, [decision, setAnswers]);
+
+  const currentQuestion = questions[step] || null;
+  const currentQuestionKey = currentQuestion ? (currentQuestion.id || `question_${currentQuestion.questionNumber}`) : "";
+  const draftValue = currentQuestion
+    ? (Object.prototype.hasOwnProperty.call(values, currentQuestionKey)
+        ? values[currentQuestionKey]
+        : createEmptyDraft(currentQuestion))
+    : "";
+  const currentQuestionNumber = currentQuestion?.questionNumber || 1;
+  const progress = (currentQuestionNumber / Math.max(maxQuestions, 1)) * 100;
+  const isAnswered = isQuestionAnswered(currentQuestion, draftValue);
+  const scaleRange = currentQuestion?.responseType === "scale" && currentQuestion?.scale
+    ? Array.from(
+        { length: currentQuestion.scale.max - currentQuestion.scale.min + 1 },
+        (_, index) => currentQuestion.scale.min + index
+      )
+    : [];
+
+  const setDraftValue = (value) => {
+    if (!currentQuestion) {
+      return;
+    }
+
+    setValues((prev) => ({
+      ...prev,
+      [currentQuestionKey]: value,
+    }));
+  };
+
+  const handleContinue = () => {
+    if (!currentQuestion || !isAnswered || loadingQuestion) {
+      return;
+    }
+
+    if (step >= questions.length - 1 || step >= maxQuestions - 1) {
+      const finalAnswers = questions
+        .slice(0, maxQuestions)
+        .map((question) => {
+          const questionKey = question.id || `question_${question.questionNumber}`;
+          const value = Object.prototype.hasOwnProperty.call(values, questionKey)
+            ? values[questionKey]
+            : createEmptyDraft(question);
+
+          return buildAnswerRecord(question, value);
+        })
+        .filter((answer) => answer.displayValue);
+
+      setAnswers(finalAnswers);
+      setPage("loading");
+      return;
+    }
+
+    setStep((prev) => prev + 1);
+  };
+
+  const handleBack = () => {
+    if (step === 0 || loadingQuestion) {
+      return;
+    }
+
+    setStep((prev) => Math.max(0, prev - 1));
+    setError("");
+  };
+
+  return (
+    <div className={cn("min-h-screen pt-20 relative overflow-hidden", dark ? "bg-[#07110f]/76" : "bg-[#f8fcfa]/82")}>
+      <div className="absolute inset-0 opacity-45">
+        <div className="absolute top-0 left-0 w-full h-full bg-gradient-to-br from-violet-500/18 via-sky-500/10 to-emerald-500/18 animate-pulse" />
+        <div className="absolute top-[18%] right-[14%] w-80 h-80 bg-gradient-to-r from-violet-300/24 to-sky-300/18 rounded-full blur-3xl animate-bounce" style={{ animationDuration: "8s" }} />
+        <div className="absolute bottom-[14%] left-[10%] w-[26rem] h-[26rem] bg-gradient-to-r from-emerald-300/20 to-cyan-300/18 rounded-full blur-3xl animate-bounce" style={{ animationDuration: "10s", animationDelay: "2s" }} />
+        <div className="absolute top-1/2 right-1/2 w-[520px] h-[520px] bg-gradient-conic from-violet-500/12 via-transparent to-blue-500/12 rounded-full blur-2xl animate-spin" style={{ animationDuration: "22s" }} />
+      </div>
+
+      <div className="absolute inset-0 pointer-events-none">
+        {[...Array(12)].map((_, i) => (
+          <div
+            key={i}
+            className="absolute w-1 h-1 bg-purple-400/40 rounded-full animate-ping"
+            style={{
+              left: `${Math.random() * 100}%`,
+              top: `${Math.random() * 100}%`,
+              animationDelay: `${Math.random() * 3}s`,
+              animationDuration: `${2 + Math.random() * 2}s`
+            }}
+          />
+        ))}
+      </div>
+
+      <div className="absolute inset-0
+        bg-[linear-gradient(rgba(0,0,0,0.02)_1px,transparent_1px),
+            linear-gradient(90deg,rgba(0,0,0,0.02)_1px,transparent_1px)]
+        dark:bg-[linear-gradient(rgba(255,255,255,0.03)_1px,transparent_1px),
+                 linear-gradient(90deg,rgba(255,255,255,0.03)_1px,transparent_1px)]
+        bg-[size:45px_45px] animate-pulse" />
+
+      <div className="min-h-screen flex items-center justify-center px-6 relative z-10">
+        <div className="w-full max-w-2xl">
+          <div className={cn(
+            "mb-8 transition-all duration-700 ease-out",
+            mounted ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4"
+          )}>
+            <div className="flex items-center justify-between mb-3">
+              <span className={cn("text-base font-medium", dark ? "text-gray-300" : "text-gray-600")}>
+                Question {currentQuestionNumber} of {maxQuestions}
+              </span>
+              <span className={cn("text-base font-semibold", dark ? "text-emerald-300" : "text-emerald-700")}>
+                {Math.round(progress)}%
+              </span>
+            </div>
+            <div className={cn("h-2 rounded-full overflow-hidden backdrop-blur-sm", dark ? "bg-white/5" : "bg-gray-200")}>
+              <div
+                className="h-full rounded-full transition-all duration-700 ease-out shadow-lg"
+                style={{
+                  width: `${progress}%`,
+                  background: "linear-gradient(90deg, #22C55E, #3B82F6)",
+                  boxShadow: "0 0 20px rgba(34,197,94,0.4)"
+                }}
+              />
+            </div>
+          </div>
+
+          <div className={cn(
+            "text-sm font-medium mb-8 px-5 py-3 rounded-2xl inline-flex items-center gap-2 backdrop-blur-sm transition-all duration-700 ease-out delay-100 max-w-full",
+            mounted ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4",
+            dark ? "bg-white/8 text-gray-200 border border-white/10" : "bg-white/85 text-gray-600 border border-slate-200"
+          )}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            {decision.length > 50 ? `${decision.slice(0, 50)}...` : decision}
+          </div>
+
+          <div className={cn(
+            "rounded-[30px] p-10 md:p-12 border mb-8 backdrop-blur-md transition-all duration-300 ease-out shadow-[0_30px_80px_rgba(6,14,11,0.20)]",
+            mounted ? "opacity-100 translate-y-0 scale-100" : "opacity-0 translate-y-8 scale-95",
+            dark ? "bg-white/[0.06] border-white/10 shadow-2xl" : "bg-white/92 border-white shadow-xl"
+          )}>
+            {error ? (
+              <div>
+                <h3 className={cn("text-3xl md:text-4xl font-bold mb-4", dark ? "text-white" : "text-gray-900")}>
+                  Dynamic question generation is unavailable
+                </h3>
+                <p className={cn("text-base md:text-lg leading-relaxed mb-6", dark ? "text-gray-300" : "text-gray-700")}>
+                  {error}
+                </p>
+                {error.includes("Could not reach the backend") && (
+                  <p className={cn("text-sm leading-relaxed mb-6", dark ? "text-gray-400" : "text-gray-500")}>
+                    Start the backend server and restart the Vite dev server so the /api proxy can attach cleanly.
+                  </p>
+                )}
+                {error.includes("backend/.env") && (
+                  <p className={cn("text-sm leading-relaxed mb-6", dark ? "text-gray-400" : "text-gray-500")}>
+                    Update the Gemini key in <code>backend/.env</code>, then restart the backend server.
+                  </p>
+                )}
+                {error.includes("quota is currently exhausted") && (
+                  <p className={cn("text-sm leading-relaxed mb-6", dark ? "text-gray-400" : "text-gray-500")}>
+                    Your Google Gemini project has hit its current quota limit. Wait for quota to reset, or raise quota and billing on the Google side.
+                  </p>
+                )}
+                {error.includes("currently under high demand") && (
+                  <p className={cn("text-sm leading-relaxed mb-6", dark ? "text-gray-400" : "text-gray-500")}>
+                    The model is busy on Google&apos;s side right now. Retrying after a short wait usually works.
+                  </p>
+                )}
+                <button
+                  onClick={loadInterview}
+                  className="px-6 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-green-600 text-white text-base font-semibold shadow-xl shadow-green-500/30"
+                >
+                  Retry Interview
+                </button>
+              </div>
+            ) : loadingQuestion || !currentQuestion ? (
+              <div className="py-8 text-center">
+                <div className="w-12 h-12 mx-auto mb-5 border-2 border-green-500/20 border-t-green-500 rounded-full animate-spin" />
+                <h3 className={cn("text-3xl md:text-4xl font-bold mb-4", dark ? "text-white" : "text-gray-900")}>
+                  Gemini is tailoring your interview
+                </h3>
+                <p className={cn("text-base md:text-lg", dark ? "text-gray-300" : "text-gray-700")}>
+                  We are generating the full 7-question interview in one pass to keep the experience reliable.
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="mb-6">
+                  <div className={cn(
+                    "inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl text-sm font-semibold mb-6 border",
+                    dark ? "bg-emerald-500/12 text-emerald-300 border-emerald-400/20" : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  )}>
+                    Adaptive Gemini Interview
+                  </div>
+                  <h3 className={cn("text-3xl md:text-4xl font-bold mb-4 leading-tight", dark ? "text-white" : "text-gray-900")}>
+                    {currentQuestion.question}
+                  </h3>
+                  {currentQuestion.helperText && (
+                    <p className={cn("text-base md:text-lg leading-relaxed", dark ? "text-gray-300" : "text-gray-700")}>
+                      {currentQuestion.helperText}
+                    </p>
+                  )}
+                </div>
+
+                {currentQuestion.responseType === "scale" && (
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap justify-center gap-3 mb-3">
+                      {scaleRange.map((n) => (
+                        <button
+                          key={n}
+                          onClick={() => setDraftValue(n)}
+                          className={cn(
+                            "w-14 h-14 rounded-2xl text-base font-bold transition-all duration-300 hover:scale-110 hover:-translate-y-1",
+                            Number(draftValue) === n
+                              ? "bg-gradient-to-br from-green-500 to-green-600 text-white scale-110 shadow-xl shadow-green-500/40"
+                              : dark
+                                ? "bg-white/5 text-gray-400 hover:bg-white/10 hover:text-white hover:shadow-lg hover:shadow-white/10"
+                                : "bg-gray-100 text-gray-500 hover:bg-green-50 hover:text-green-600 hover:shadow-lg hover:shadow-green-100/50"
+                          )}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <span className={cn("text-sm font-medium", dark ? "text-gray-400" : "text-gray-500")}>{currentQuestion.scale?.minLabel || "Low"}</span>
+                      <span className={cn("text-sm font-medium text-right", dark ? "text-gray-400" : "text-gray-500")}>{currentQuestion.scale?.maxLabel || "High"}</span>
+                    </div>
+                    {isAnswered && (
+                      <div className="mt-6 text-center">
+                        <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-green-500/10 border border-green-500/20">
+                          <span className="text-green-500 font-bold text-lg">{draftValue}</span>
+                          <span className="text-green-500/80 text-sm">Selected</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {currentQuestion.responseType === "single_choice" && (
+                  <div className="grid grid-cols-1 gap-3">
+                    {currentQuestion.options.map((opt, i) => (
+                      <button
+                        key={opt}
+                        onClick={() => setDraftValue(opt)}
+                        className={cn(
+                          "w-full px-6 py-5 rounded-2xl text-left text-base md:text-lg font-medium border transition-all duration-300 hover:scale-[1.02] hover:-translate-y-0.5 backdrop-blur-sm",
+                          draftValue === opt
+                            ? "border-green-500 bg-green-500/10 text-green-500 shadow-lg shadow-green-500/20"
+                            : dark
+                              ? "border-white/5 bg-white/[0.02] text-gray-300 hover:border-white/10 hover:bg-white/5 hover:shadow-lg hover:shadow-white/5"
+                              : "border-gray-200 text-gray-700 hover:border-green-300 hover:bg-green-50 hover:shadow-lg hover:shadow-green-100/30"
+                        )}
+                        style={{ transitionDelay: `${i * 50}ms` }}
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className={cn(
+                            "w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-all duration-200",
+                            draftValue === opt ? "border-green-500 bg-green-500 scale-110" : dark ? "border-gray-600" : "border-gray-300"
+                          )}>
+                            {draftValue === opt && <div className="w-2 h-2 rounded-full bg-white animate-pulse" />}
+                          </div>
+                          {opt}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {currentQuestion.responseType === "short_text" && (
+                  <textarea
+                    value={draftValue ?? ""}
+                    onChange={(e) => setDraftValue(e.target.value)}
+                    rows={4}
+                    placeholder={currentQuestion.placeholder || "Type your answer here"}
+                    className={cn(
+                      "w-full px-6 py-5 rounded-[22px] border outline-none resize-none text-base md:text-lg leading-relaxed transition-all duration-300",
+                      dark
+                        ? "bg-white/[0.03] border-white/10 text-white placeholder-gray-600 focus:border-green-500/40 focus:bg-white/[0.05]"
+                        : "bg-white border-gray-200 text-gray-900 placeholder-gray-400 focus:border-green-500/50"
+                    )}
+                  />
+                )}
+
+                {currentQuestion.whyThisMatters && (
+                  <div className={cn(
+                    "mt-8 p-5 rounded-[22px] border text-base leading-relaxed",
+                    dark ? "bg-sky-500/12 border-sky-400/20 text-sky-100" : "bg-sky-50 border-sky-200 text-sky-700"
+                  )}>
+                    {currentQuestion.whyThisMatters}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className={cn(
+            "flex items-center gap-3 transition-all duration-700 ease-out delay-300",
+            mounted ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4"
+          )}>
+            {step > 0 && !loadingQuestion && (
+              <button
+                onClick={handleBack}
+                className={cn(
+                  "px-7 py-3.5 rounded-2xl font-semibold text-base border transition-all duration-300 hover:scale-105 hover:-translate-y-0.5 backdrop-blur-sm shadow-lg",
+                  dark ? "border-white/10 text-gray-200 hover:bg-white/6 hover:border-white/20 hover:shadow-white/10" : "border-gray-200 text-gray-700 hover:bg-gray-50 hover:border-gray-300 hover:shadow-gray-100/50"
+                )}
+              >
+                {"<- Back"}
+              </button>
+            )}
+            <button
+              onClick={handleContinue}
+              disabled={!isAnswered || loadingQuestion || !!error}
+              className={cn(
+                "flex-1 py-3.5 rounded-2xl font-bold text-base md:text-lg transition-all duration-300 hover:scale-105 hover:-translate-y-0.5 backdrop-blur-sm shadow-xl",
+                isAnswered && !loadingQuestion && !error
+                  ? "bg-gradient-to-r from-green-500 to-green-600 text-white hover:from-green-600 hover:to-green-700 shadow-green-500/30 hover:shadow-green-500/50 hover:shadow-2xl"
+                  : dark ? "bg-white/5 text-gray-600 cursor-not-allowed" : "bg-gray-100 text-gray-400 cursor-not-allowed"
+              )}
+            >
+              {step === Math.min(questions.length, maxQuestions) - 1 ? "Analyze Decision ->" : "Continue ->"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function LoadingPage({ dark, setPage, decision, answers, setAnalysis }) {
   const [phase, setPhase] = useState(0);
   const [mounted, setMounted] = useState(false);
@@ -1213,13 +1763,20 @@ function LoadingPage({ dark, setPage, decision, answers, setAnalysis }) {
 
   useEffect(() => {
     setTimeout(() => setMounted(true), 50);
+    const minimumLoadingMs = phases.length * 700 + 600;
     const timers = phases.map((_, i) =>
       setTimeout(() => setPhase(i), i * 700)
     );
     let active = true;
     const analyze = async () => {
+      const startedAt = Date.now();
+
+      if (active) {
+        setAnalysis(null);
+      }
+
       try {
-        const response = await fetch("http://localhost:5000/analyze", {
+        const response = await fetchApi("/analyze", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1241,14 +1798,24 @@ function LoadingPage({ dark, setPage, decision, answers, setAnalysis }) {
           setAnalysis(null);
         }
       }
+
+      const elapsed = Date.now() - startedAt;
+      const remaining = Math.max(0, minimumLoadingMs - elapsed);
+
+      if (remaining) {
+        await new Promise((resolve) => setTimeout(resolve, remaining));
+      }
+
+      if (active) {
+        setPhase(phases.length - 1);
+        setPage("results");
+      }
     };
 
     analyze();
-    const done = setTimeout(() => setPage("results"), phases.length * 700 + 600);
     return () => {
       active = false;
       timers.forEach(clearTimeout);
-      clearTimeout(done);
     };
   }, []);
 
@@ -1337,7 +1904,7 @@ function LoadingPage({ dark, setPage, decision, answers, setAnalysis }) {
             mounted ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4",
             dark ? "text-gray-400" : "text-gray-500"
           )}>
-            This usually takes a few seconds
+            We'll open the report as soon as Gemini finishes the analysis
           </p>
 
           {/* Progress Steps */}
@@ -1432,8 +1999,8 @@ function ResultDashboard({ dark, decision, answers, analysis }) {
 
   const card = (children, className = "", delay = 0) => (
     <div className={cn(
-      "rounded-2xl p-6 border backdrop-blur-sm transition-all duration-500 ease-out hover:scale-[1.01] hover:-translate-y-1 shadow-xl hover:shadow-2xl",
-      dark ? "bg-white/[0.03] border-white/5 hover:bg-white/[0.08] hover:border-white/10 hover:shadow-green-500/5" : "bg-white/95 border-gray-100 hover:shadow-gray-200/50 hover:border-green-200/30",
+      "rounded-[28px] p-7 md:p-8 border backdrop-blur-md transition-all duration-500 ease-out hover:scale-[1.01] hover:-translate-y-1 shadow-[0_26px_70px_rgba(5,14,11,0.15)] hover:shadow-2xl",
+      dark ? "bg-white/[0.06] border-white/10 hover:bg-white/[0.08] hover:border-emerald-300/20 hover:shadow-green-500/5" : "bg-white/92 border-white hover:shadow-gray-200/50 hover:border-green-200/30",
       className
     )} style={{ transitionDelay: `${delay}ms` }}>
       {children}
@@ -1441,7 +2008,7 @@ function ResultDashboard({ dark, decision, answers, analysis }) {
   );
 
   return (
-    <div className={cn("min-h-screen pt-16 pb-20 px-6 relative overflow-hidden", dark ? "bg-[#0B0F0C]" : "bg-[#F9FAFB]")}>
+    <div className={cn("min-h-screen pt-20 pb-24 px-6 relative overflow-hidden", dark ? "bg-[#07110f]/76" : "bg-[#f8fcfa]/82")}>
 
       {/* 🌟 Creative Production-Level Background */}
       <div className="absolute inset-0 opacity-25">
@@ -1492,7 +2059,7 @@ function ResultDashboard({ dark, decision, answers, analysis }) {
       <div className="absolute bottom-32 right-32 w-24 h-24 border border-blue-500/20 rounded-full animate-spin" style={{ animationDuration: '15s', animationDirection: 'reverse' }} />
       <div className="absolute top-1/2 left-10 w-16 h-16 border border-purple-500/20 rotate-45 animate-pulse" />
 
-      <div className="max-w-5xl mx-auto relative z-10">
+      <div className="max-w-6xl mx-auto relative z-10">
 
         {/* Header */}
         <div className={cn(
@@ -1500,28 +2067,28 @@ function ResultDashboard({ dark, decision, answers, analysis }) {
           headerVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-8"
         )}>
           <div className={cn(
-            "inline-flex items-center gap-2 px-6 py-2 rounded-full text-sm font-medium mb-6 backdrop-blur-sm border",
-            dark ? "bg-green-500/10 text-green-400 border-green-500/20" : "bg-green-50 text-green-700 border-green-200"
+            "inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-base font-medium mb-6 backdrop-blur-sm border",
+            dark ? "bg-green-500/12 text-green-300 border-green-500/20" : "bg-green-50 text-green-700 border-green-200"
           )}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <polyline points="22 4 12 14.01 9 11.01"/><path d="M22 4L12 14.01 9 11.01 2 18"/>
             </svg>
             Analysis Complete
           </div>
-          <h2 className={cn("text-4xl md:text-5xl font-black tracking-tight mb-3", dark ? "text-white" : "text-gray-900")}>
+          <h2 className={cn("text-5xl md:text-6xl font-black tracking-tight mb-4", dark ? "text-white" : "text-gray-900")}>
             Your Decision Report
           </h2>
-          <p className={cn("text-base md:text-lg", dark ? "text-gray-400" : "text-gray-500")}>
+          <p className={cn("text-lg md:text-2xl", dark ? "text-gray-300" : "text-gray-600")}>
             Based on {answers.length} analyzed factors
           </p>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
 
           {/* ── Recommendation ── */}
           <div className="lg:col-span-2 space-y-6">
             <div className={cn(
-              "rounded-3xl p-8 border mb-6 relative overflow-hidden backdrop-blur-sm transition-all duration-700 ease-out",
+              "rounded-[32px] p-9 md:p-10 border mb-6 relative overflow-hidden backdrop-blur-md transition-all duration-700 ease-out",
               recommendationVisible ? "opacity-100 translate-y-0 scale-100" : "opacity-0 translate-y-8 scale-95",
               dark ? "bg-green-500/[0.08] border-green-500/20 shadow-2xl shadow-green-500/10" : "bg-green-50/80 border-green-200 shadow-xl shadow-green-100/50"
             )}>
@@ -1529,10 +2096,10 @@ function ResultDashboard({ dark, decision, answers, analysis }) {
               <div className="relative z-10">
                 <div className="flex items-start justify-between mb-6">
                   <div>
-                    <div className={cn("text-sm font-bold uppercase tracking-widest mb-2", dark ? "text-green-400" : "text-green-600")}>
+                    <div className={cn("text-base font-bold uppercase tracking-[0.2em] mb-3", dark ? "text-green-300" : "text-green-600")}>
                       Top Recommendation
                     </div>
-                    <h3 className={cn("text-4xl font-black", dark ? "text-white" : "text-gray-900")}>
+                    <h3 className={cn("text-4xl md:text-5xl font-black leading-tight", dark ? "text-white" : "text-gray-900")}>
                       {result.recommendation}
                     </h3>
                   </div>
@@ -1556,11 +2123,11 @@ function ResultDashboard({ dark, decision, answers, analysis }) {
                         <polyline points="20 6 9 17 4 12"/>
                       </svg>
                     </div>
-                    <span className={cn("font-bold text-lg", dark ? "text-white" : "text-gray-900")}>Pros</span>
+                    <span className={cn("font-bold text-xl", dark ? "text-white" : "text-gray-900")}>Pros</span>
                   </div>
                   <ul className="space-y-3">
                     {result.pros.map((p, i) => (
-                      <li key={i} className={cn("flex items-start gap-3 text-sm leading-relaxed", dark ? "text-gray-300" : "text-gray-700")}>
+                      <li key={i} className={cn("flex items-start gap-3 text-base leading-relaxed", dark ? "text-gray-200" : "text-gray-700")}>
                         <span className="mt-1.5 w-2 h-2 rounded-full bg-green-500 flex-shrink-0 animate-pulse" style={{ animationDelay: `${i * 200}ms` }} />
                         {p}
                       </li>
@@ -1574,11 +2141,11 @@ function ResultDashboard({ dark, decision, answers, analysis }) {
                         <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
                       </svg>
                     </div>
-                    <span className={cn("font-bold text-lg", dark ? "text-white" : "text-gray-900")}>Cons</span>
+                    <span className={cn("font-bold text-xl", dark ? "text-white" : "text-gray-900")}>Cons</span>
                   </div>
                   <ul className="space-y-3">
                     {result.cons.map((c, i) => (
-                      <li key={i} className={cn("flex items-start gap-3 text-sm leading-relaxed", dark ? "text-gray-300" : "text-gray-700")}>
+                      <li key={i} className={cn("flex items-start gap-3 text-base leading-relaxed", dark ? "text-gray-200" : "text-gray-700")}>
                         <span className="mt-1.5 w-2 h-2 rounded-full bg-red-400 flex-shrink-0 animate-pulse" style={{ animationDelay: `${i * 200}ms` }} />
                         {c}
                       </li>
@@ -1597,9 +2164,9 @@ function ResultDashboard({ dark, decision, answers, analysis }) {
                       <path d="M12 2a4 4 0 0 1 4 4c0 1.5-.5 2.8-1.4 3.8L16 22H8l1.4-12.2A5.97 5.97 0 0 1 8 6a4 4 0 0 1 4-4z"/>
                     </svg>
                   </div>
-                  <span className={cn("font-bold text-lg", dark ? "text-white" : "text-gray-900")}>AI Reasoning</span>
+                  <span className={cn("font-bold text-xl", dark ? "text-white" : "text-gray-900")}>AI Reasoning</span>
                 </div>
-                <p className={cn("text-base leading-relaxed", dark ? "text-gray-400" : "text-gray-600")}>{result.reasoning}</p>
+                <p className={cn("text-lg leading-relaxed", dark ? "text-gray-200" : "text-gray-700")}>{result.reasoning}</p>
               </>
             , "", 400)}
 
@@ -1612,20 +2179,20 @@ function ResultDashboard({ dark, decision, answers, analysis }) {
                       <path d="M12 12l8.5-4.5"/>
                     </svg>
                   </div>
-                  <span className={cn("font-bold text-lg", dark ? "text-white" : "text-gray-900")}>Scenario View</span>
+                  <span className={cn("font-bold text-xl", dark ? "text-white" : "text-gray-900")}>Scenario View</span>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className={cn(
                     "rounded-2xl border p-5",
                     dark ? "bg-green-500/[0.06] border-green-500/20" : "bg-green-50/80 border-green-200"
                   )}>
-                    <div className={cn("text-sm font-bold uppercase tracking-wider mb-2", dark ? "text-green-400" : "text-green-700")}>
+                    <div className={cn("text-base font-bold uppercase tracking-wider mb-3", dark ? "text-green-300" : "text-green-700")}>
                       Best Case
                     </div>
-                    <div className={cn("font-bold text-base mb-2", dark ? "text-white" : "text-gray-900")}>
+                    <div className={cn("font-bold text-lg mb-2", dark ? "text-white" : "text-gray-900")}>
                       {result.bestCaseScenario.title}
                     </div>
-                    <p className={cn("text-sm leading-relaxed", dark ? "text-gray-300" : "text-gray-700")}>
+                    <p className={cn("text-base leading-relaxed", dark ? "text-gray-200" : "text-gray-700")}>
                       {result.bestCaseScenario.summary}
                     </p>
                   </div>
@@ -1633,13 +2200,13 @@ function ResultDashboard({ dark, decision, answers, analysis }) {
                     "rounded-2xl border p-5",
                     dark ? "bg-red-500/[0.06] border-red-500/20" : "bg-red-50/80 border-red-200"
                   )}>
-                    <div className={cn("text-sm font-bold uppercase tracking-wider mb-2", dark ? "text-red-400" : "text-red-700")}>
+                    <div className={cn("text-base font-bold uppercase tracking-wider mb-3", dark ? "text-red-300" : "text-red-700")}>
                       Worst Case
                     </div>
-                    <div className={cn("font-bold text-base mb-2", dark ? "text-white" : "text-gray-900")}>
+                    <div className={cn("font-bold text-lg mb-2", dark ? "text-white" : "text-gray-900")}>
                       {result.worstCaseScenario.title}
                     </div>
-                    <p className={cn("text-sm leading-relaxed", dark ? "text-gray-300" : "text-gray-700")}>
+                    <p className={cn("text-base leading-relaxed", dark ? "text-gray-200" : "text-gray-700")}>
                       {result.worstCaseScenario.summary}
                     </p>
                   </div>
@@ -1656,19 +2223,19 @@ function ResultDashboard({ dark, decision, answers, analysis }) {
             {/* Bar chart */}
             {card(
               <>
-                <div className={cn("font-bold text-base mb-6", dark ? "text-white" : "text-gray-900")}>Options vs Score</div>
-                <ResponsiveContainer width="100%" height={180}>
+                <div className={cn("font-bold text-lg mb-6", dark ? "text-white" : "text-gray-900")}>Options vs Score</div>
+                <ResponsiveContainer width="100%" height={240}>
                   <BarChart data={result.barData} margin={{ top: 0, right: 0, left: -20, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke={dark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)"} />
-                    <XAxis dataKey="name" tick={{ fontSize: 12, fill: dark ? "#9CA3AF" : "#6B7280" }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fontSize: 12, fill: dark ? "#9CA3AF" : "#6B7280" }} axisLine={false} tickLine={false} domain={[0, 100]} />
+                    <XAxis dataKey="name" tick={{ fontSize: 14, fill: dark ? "#D1D5DB" : "#475569" }} axisLine={false} tickLine={false} />
+                    <YAxis tick={{ fontSize: 13, fill: dark ? "#D1D5DB" : "#475569" }} axisLine={false} tickLine={false} domain={[0, 100]} />
                     <Tooltip
                       contentStyle={{
                         background: dark ? "rgba(31, 41, 55, 0.95)" : "rgba(255, 255, 255, 0.95)",
                         border: "1px solid",
                         borderColor: dark ? "rgba(34, 197, 94, 0.3)" : "rgba(34, 197, 94, 0.2)",
                         borderRadius: "12px",
-                        fontSize: "13px",
+                        fontSize: "14px",
                         boxShadow: dark ? "0 10px 25px rgba(0, 0, 0, 0.5)" : "0 10px 25px rgba(0, 0, 0, 0.1)",
                         backdropFilter: "blur(10px)"
                       }}
@@ -1689,10 +2256,10 @@ function ResultDashboard({ dark, decision, answers, analysis }) {
             {/* Pie chart */}
             {card(
               <>
-                <div className={cn("font-bold text-base mb-4", dark ? "text-white" : "text-gray-900")}>Risk Distribution</div>
-                <ResponsiveContainer width="100%" height={200}>
+                <div className={cn("font-bold text-lg mb-4", dark ? "text-white" : "text-gray-900")}>Risk Distribution</div>
+                <ResponsiveContainer width="100%" height={260}>
                   <PieChart>
-                    <Pie data={result.pieData} cx="50%" cy="50%" innerRadius={50} outerRadius={80} paddingAngle={4} dataKey="value">
+                    <Pie data={result.pieData} cx="50%" cy="50%" innerRadius={58} outerRadius={92} paddingAngle={4} dataKey="value">
                       {result.pieData.map((entry, index) => (
                         <Cell key={index} fill={CHART_COLORS[index % CHART_COLORS.length]} />
                       ))}
@@ -1700,7 +2267,7 @@ function ResultDashboard({ dark, decision, answers, analysis }) {
                     <Legend
                       iconType="circle"
                       iconSize={10}
-                      formatter={(v) => <span style={{ color: dark ? "#D1D5DB" : "#374151", fontSize: 12, fontWeight: 500 }}>{v}</span>}
+                      formatter={(v) => <span style={{ color: dark ? "#E5E7EB" : "#334155", fontSize: 14, fontWeight: 600 }}>{v}</span>}
                       wrapperStyle={{ paddingTop: '10px' }}
                     />
                     <Tooltip
@@ -1708,7 +2275,7 @@ function ResultDashboard({ dark, decision, answers, analysis }) {
                         background: dark ? "rgba(31, 41, 55, 0.95)" : "rgba(255, 255, 255, 0.95)",
                         border: "none",
                         borderRadius: "12px",
-                        fontSize: "13px",
+                        fontSize: "14px",
                         boxShadow: dark ? "0 10px 25px rgba(0, 0, 0, 0.5)" : "0 10px 25px rgba(0, 0, 0, 0.1)",
                         backdropFilter: "blur(10px)"
                       }}
@@ -1739,8 +2306,8 @@ function ResultDashboard({ dark, decision, answers, analysis }) {
                       <polyline points="10 9 9 9 8 9"/>
                     </svg>
                   </div>
-                  <span className={cn("font-bold text-xl", dark ? "text-white" : "text-gray-900")}>Action Plan</span>
-                  <span className={cn("text-sm px-3 py-1 rounded-full ml-2 font-medium", dark ? "bg-purple-500/10 text-purple-400" : "bg-purple-50 text-purple-600")}>
+                  <span className={cn("font-bold text-2xl", dark ? "text-white" : "text-gray-900")}>Action Plan</span>
+                  <span className={cn("text-base px-3 py-1 rounded-full ml-2 font-medium", dark ? "bg-purple-500/10 text-purple-300" : "bg-purple-50 text-purple-600")}>
                     {result.actionPlan.length} steps
                   </span>
                 </div>
@@ -1749,17 +2316,17 @@ function ResultDashboard({ dark, decision, answers, analysis }) {
                     <div
                       key={item.step}
                       className={cn(
-                        "rounded-2xl p-5 border transition-all duration-300 hover:scale-105 hover:-translate-y-2 backdrop-blur-sm shadow-lg hover:shadow-2xl",
+                        "rounded-[24px] p-6 border transition-all duration-300 hover:scale-105 hover:-translate-y-2 backdrop-blur-sm shadow-lg hover:shadow-2xl",
                         dark ? "bg-white/[0.02] border-white/5 hover:bg-white/[0.06] hover:border-purple-500/30 hover:shadow-purple-500/10"
                         : "bg-white/90 border-gray-100 hover:shadow-purple-100/50 hover:border-purple-200/50"
                       )}
                       style={{ transitionDelay: `${i * 100}ms` }}
                     >
-                      <div className="w-10 h-10 rounded-xl bg-purple-500/20 flex items-center justify-center text-purple-500 font-black text-base mb-4 animate-pulse" style={{ animationDelay: `${i * 200}ms` }}>
+                      <div className="w-11 h-11 rounded-xl bg-purple-500/20 flex items-center justify-center text-purple-400 font-black text-lg mb-4 animate-pulse" style={{ animationDelay: `${i * 200}ms` }}>
                         {item.step}
                       </div>
-                      <div className={cn("font-bold text-base mb-2", dark ? "text-white" : "text-gray-900")}>{item.title}</div>
-                      <div className={cn("text-sm leading-relaxed", dark ? "text-gray-400" : "text-gray-600")}>{item.desc}</div>
+                      <div className={cn("font-bold text-lg mb-2", dark ? "text-white" : "text-gray-900")}>{item.title}</div>
+                      <div className={cn("text-base leading-relaxed", dark ? "text-gray-300" : "text-gray-600")}>{item.desc}</div>
                     </div>
                   ))}
                 </div>
@@ -1782,14 +2349,16 @@ export default function App() {
   const handleSetPage = (p) => setPage(p);
 
   return (
-    <div className={dark ? "dark" : ""} style={{ fontFamily: "'DM Sans', 'Sora', system-ui, sans-serif" }}>
+    <div className={cn(dark ? "dark" : "", "relative min-h-screen overflow-hidden")} style={{ fontFamily: "'DM Sans', 'Sora', system-ui, sans-serif" }}>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800;900&display=swap');
         * { box-sizing: border-box; margin: 0; padding: 0; }
-        body { ${dark ? "background:#0B0F0C" : "background:#F9FAFB"} }
-        ::-webkit-scrollbar { width: 4px; }
+        html { font-size: 17px; }
+        body { ${dark ? "background:#07110f; color:#f5f7fb;" : "background:#f8fcfa; color:#0f172a;"} }
+        ::selection { background: rgba(52, 211, 153, 0.32); }
+        ::-webkit-scrollbar { width: 8px; }
         ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: #22C55E33; border-radius: 2px; }
+        ::-webkit-scrollbar-thumb { background: rgba(52, 211, 153, 0.28); border-radius: 999px; }
 
         @keyframes gradient-x {
           0%, 100% { background-size: 200% 200%; background-position: left center; }
@@ -1855,6 +2424,7 @@ export default function App() {
         }
       `}</style>
 
+      <AppBackdrop dark={dark} />
       <Navbar dark={dark} toggleDark={toggle} page={page} setPage={handleSetPage} />
 
       {page === "landing" && <LandingPage dark={dark} setPage={handleSetPage} />}
@@ -1862,7 +2432,7 @@ export default function App() {
         setDecision(value);
         setAnalysis(null);
       }} />}
-      {page === "questions" && <QuestionFlow dark={dark} decision={decision} setPage={handleSetPage} setAnswers={setAnswers} />}
+      {page === "questions" && <DynamicQuestionFlow dark={dark} decision={decision} setPage={handleSetPage} setAnswers={setAnswers} />}
       {page === "loading" && <LoadingPage dark={dark} setPage={handleSetPage} decision={decision} answers={answers} setAnalysis={setAnalysis} />}
       {page === "results" && <ResultDashboard dark={dark} decision={decision} answers={answers} analysis={analysis} />}
     </div>
